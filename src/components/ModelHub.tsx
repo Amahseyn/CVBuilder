@@ -3,18 +3,12 @@
 import { useEffect, useState } from 'react';
 import { useStore, OpenRouterModel } from '@/store/useStore';
 import { fetchModels } from '@/lib/openrouter';
-import { RECOMMENDED_MODELS } from '@/lib/templates';
+import { RECOMMENDED_MODELS, MODEL_CLASS_COLORS } from '@/lib/utils';
 import Fuse from 'fuse.js';
 import { Search, Star, ChevronDown, Cpu } from 'lucide-react';
 
-function classifyModel(m: OpenRouterModel): 'free' | 'paid' | 'unknown' {
-  if (!m.pricing) return 'unknown';
-  const p = parseFloat(String(m.pricing.prompt ?? ''));
-  const c = parseFloat(String(m.pricing.completion ?? ''));
-  if (isNaN(p) || isNaN(c)) return 'unknown';
-  if (p === 0 && c === 0) return 'free';
-  return 'paid';
-}
+type SortKey = 'price_asc' | 'price_desc' | 'context_desc' | 'name_asc';
+type FilterKey = 'all' | 'free' | 'paid';
 
 function formatPrice(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return '—';
@@ -31,11 +25,17 @@ function formatCtx(n?: number): string {
   return String(n);
 }
 
-type SortKey = 'price_asc' | 'price_desc' | 'context_desc' | 'name_asc';
-type FilterKey = 'all' | 'free' | 'paid';
+function classifyModel(m: OpenRouterModel): 'free' | 'paid' | 'unknown' {
+  if (!m.pricing) return 'unknown';
+  const p = parseFloat(String(m.pricing.prompt ?? ''));
+  const c = parseFloat(String(m.pricing.completion ?? ''));
+  if (isNaN(p) || isNaN(c)) return 'unknown';
+  if (p === 0 && c === 0) return 'free';
+  return 'paid';
+}
 
 export default function ModelHub() {
-  const { models, setModels, selectedModel, setSelectedModel, apiKey } = useStore();
+  const { models, setModels, selectedModel, setSelectedModel } = useStore();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [sort, setSort] = useState<SortKey>('name_asc');
@@ -50,7 +50,7 @@ export default function ModelHub() {
       .then(setModels)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [models.length, setModels]);
 
   const fuse = new Fuse(models, {
     keys: ['name', 'id'],
@@ -74,15 +74,8 @@ export default function ModelHub() {
     return a.name.localeCompare(b.name);
   });
 
-  const classColors: Record<string, string> = {
-    free: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30',
-    paid: 'bg-amber-500/20 text-amber-400 border border-amber-500/30',
-    unknown: 'bg-gray-500/20 text-gray-400 border border-gray-500/30',
-  };
-
   return (
     <div className="space-y-3">
-      {/* Selected model display */}
       <div>
         <label className="label">AI Model</label>
         <button
@@ -101,10 +94,8 @@ export default function ModelHub() {
         </button>
       </div>
 
-      {/* Model drawer */}
       {open && (
         <div className="card p-3 space-y-2.5 animate-slide-up">
-          {/* Search */}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
             <input
@@ -115,7 +106,6 @@ export default function ModelHub() {
             />
           </div>
 
-          {/* Filter + Sort row */}
           <div className="flex items-center gap-2 flex-wrap">
             {(['all', 'free', 'paid'] as FilterKey[]).map((f) => (
               <button
@@ -135,14 +125,13 @@ export default function ModelHub() {
               onChange={(e) => setSort(e.target.value as SortKey)}
               className="ml-auto input w-auto text-xs py-1"
             >
-              <option value="name_asc">Name A–Z</option>
+              <option value="name_asc">Name A-Z</option>
               <option value="price_asc">Price ↑</option>
               <option value="price_desc">Price ↓</option>
               <option value="context_desc">Context ↓</option>
             </select>
           </div>
 
-          {/* Model list */}
           {loading && (
             <p className="text-xs text-gray-500 text-center py-4">Fetching models…</p>
           )}
@@ -173,7 +162,7 @@ export default function ModelHub() {
                             <Star className="w-2.5 h-2.5" /> Rec
                           </span>
                         )}
-                        <span className={`chip text-[10px] ${classColors[cls]}`}>{cls}</span>
+                        <span className={`chip text-[10px] ${MODEL_CLASS_COLORS[cls]}`}>{cls}</span>
                       </div>
                       <div className="flex gap-2 mt-0.5 text-[10px] text-gray-500">
                         <span>ctx {formatCtx(m.context_length)}</span>

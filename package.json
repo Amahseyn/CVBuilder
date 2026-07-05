@@ -1,6 +1,7 @@
 {
   "name": "cvbuilder",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "AI-powered resume builder with ATS optimization",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,13 +9,17 @@
     "start": "next start",
     "lint": "next lint"
   },
+  "author": "",
+  "license": "MIT",
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",
     "clsx": "^2.1.1",
     "fuse.js": "^7.0.0",
     "html2canvas": "^1.4.1",
+    "jsonrepair": "^3.14.0",
     "jspdf": "^2.5.1",
     "lucide-react": "^0.378.0",
+    "mupdf": "^1.27.0",
     "next": "^16.2.6",
     "pdfjs-dist": "^4.2.67",
     "react": "^18",

@@ -1,7 +1,37 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import { generateLatexFromJson, generateHtmlFromJson } from '@/lib/templates';
 
-export type TemplateId = 'modern' | 'classic' | 'minimal' | 'academic' | 'creative';
+const customStorage: StateStorage = {
+  getItem: async (_name: string): Promise<string | null> => {
+    // Relative URLs are invalid on the server — skip during SSR
+    if (typeof window === 'undefined') return null;
+    try {
+      const res = await fetch('/api/store', { cache: 'no-store' });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json.data || null;
+    } catch (e) {
+      console.error('Failed to load global store', e);
+      return null;
+    }
+  },
+  setItem: async (_name: string, value: string): Promise<void> => {
+    if (typeof window === 'undefined') return;
+    try {
+      await fetch('/api/store', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: value }),
+      });
+    } catch (e) {
+      console.error('Failed to save global store', e);
+    }
+  },
+  removeItem: async (_name: string): Promise<void> => {},
+};
+
+export type TemplateId = 'default';
 
 export interface ModelPricing {
   prompt: string | number | null;
@@ -16,6 +46,22 @@ export interface OpenRouterModel {
   pricing?: ModelPricing;
   architecture?: { tokenizer?: string; instruct_type?: string };
   top_provider?: { context_length?: number; max_completion_tokens?: number };
+}
+
+export interface CustomSectionItem {
+  id: string;
+  title?: string;
+  subtitle?: string;
+  dates?: string;
+  bullets?: string[];
+  text?: string;
+}
+
+export interface CustomSection {
+  id: string;
+  title: string;
+  type: 'text' | 'bullets' | 'items';
+  items: CustomSectionItem[];
 }
 
 export interface ResumeJson {
@@ -34,6 +80,15 @@ export interface ResumeJson {
     dates: string;
   }>;
   skills: string[];
+  projects?: Array<{
+    title: string;
+    role?: string;
+    dates?: string;
+    bullets?: string[];
+  }>;
+  certifications?: string[];
+  languages?: string[];
+  customSections?: CustomSection[];
 }
 
 export interface QualityReport {
@@ -42,6 +97,24 @@ export interface QualityReport {
   ats_issues: string[];
   recommendations: string[];
 }
+
+export interface StandaloneAnalysis {
+   id?: string;
+   timestamp?: number;
+   originalText?: string;
+   targetJob?: string;
+   ats_score: number;
+   overall_feedback: string;
+   strengths: string[];
+   weaknesses: string[];
+   missing_keywords: string[];
+   formatting_issues: string[];
+   action_plan: string[];
+   skills_gap?: string[];
+   section_completeness?: { section: string; present: boolean; feedback?: string }[];
+   readability_score?: number;
+   quantified_impact_ratio?: number;
+ }
 
 export interface GenerationResult {
   id: string;
@@ -63,26 +136,36 @@ export interface HeuristicIssue {
 }
 
 export interface JobApplication {
-  id: string;
-  company: string;
-  title: string;
-  description: string;
-  salary: string;
-  location: string;
-  resumeText: string;
-  coverLetterText: string;
-  contactInfo: string;
-  status: 'Draft' | 'Applied' | 'Interviewing' | 'Offer' | 'Rejected';
-  dateAdded: number;
-  notes: string;
+   id: string;
+   company: string;
+   title: string;
+   description: string;
+   salary: string;
+   location: string;
+   resumeText: string;
+   coverLetterText: string;
+   contactInfo: string;
+   status: 'Draft' | 'Applied' | 'Interviewing' | 'Offer' | 'Rejected';
+   dateAdded: number;
+   notes: string;
+}
+
+export interface ResumeStyle {
+   padding: number; // in px for web, for LaTeX margin in inches (padding/96)
+   fontSize: number; // in pt for both (web: convert to px by * 96/72)
+   lineSpacing: number; // unitless (line-height)
+   fontFamily: string; // empty string means use template's default
+   showPageNumbers: boolean;
+   color?: string;
+   sectionSpacing?: number;
 }
 
 interface AppState {
   // Auth / Config
   apiKey: string;
   setApiKey: (key: string) => void;
-  appMode: 'builder' | 'tracker';
-  setAppMode: (mode: 'builder' | 'tracker') => void;
+  appMode: 'builder' | 'tracker' | 'analyzer' | 'paste';
+  setAppMode: (mode: 'builder' | 'tracker' | 'analyzer' | 'paste') => void;
 
   // Models
   selectedModel: OpenRouterModel | null;
@@ -98,15 +181,19 @@ interface AppState {
   candidateInfo: string;
   setCandidateInfo: (v: string) => void;
   template: TemplateId;
-  setTemplate: (t: TemplateId) => void;
-  extraInstructions: string;
-  setExtraInstructions: (v: string) => void;
+   extraInstructions: string;
+   setExtraInstructions: (v: string) => void;
 
-  // Outputs
+   // Resume Style
+   resumeStyle: ResumeStyle;
+   setResumeStyle: (style: Partial<ResumeStyle>) => void;
+
+   // Outputs
   result: GenerationResult | null;
   setResult: (r: GenerationResult | null) => void;
   editedLatex: string;
   setEditedLatex: (v: string) => void;
+  updateResumeJson: (json: ResumeJson) => void;
 
   // Quality
   qualityReport: QualityReport | null;
@@ -131,6 +218,10 @@ interface AppState {
   addJob: (job: Omit<JobApplication, 'id' | 'dateAdded'>) => void;
   updateJob: (id: string, job: Partial<JobApplication>) => void;
   deleteJob: (id: string) => void;
+
+  analyzerHistory: StandaloneAnalysis[];
+  pushAnalyzerHistory: (r: StandaloneAnalysis) => void;
+  restoreAnalyzerHistory: (r: StandaloneAnalysis) => void;
 }
 
 export const useStore = create<AppState>()(
@@ -152,15 +243,47 @@ export const useStore = create<AppState>()(
       setJobDesc: (jobDesc) => set({ jobDesc }),
       candidateInfo: '',
       setCandidateInfo: (candidateInfo) => set({ candidateInfo }),
-      template: 'modern',
-      setTemplate: (template) => set({ template }),
-      extraInstructions: '',
-      setExtraInstructions: (extraInstructions) => set({ extraInstructions }),
+      template: 'default' as TemplateId,
+       extraInstructions: '',
+       setExtraInstructions: (extraInstructions) => set({ extraInstructions }),
+
+        // Resume Style
+        resumeStyle: {
+          padding: 20,
+          fontSize: 12,
+          lineSpacing: 1.2,
+          fontFamily: '',
+          showPageNumbers: false,
+          color: '#1e293b',
+          sectionSpacing: 24,
+        },
+        setResumeStyle: (style) => set((state) => ({
+          resumeStyle: {
+            ...state.resumeStyle,
+            ...style
+          }
+        })),
+
 
       result: null,
       setResult: (result) => set({ result }),
       editedLatex: '',
       setEditedLatex: (editedLatex) => set({ editedLatex }),
+      updateResumeJson: (newJson) => {
+        const state = get();
+        if (!state.result) return;
+        const updatedLatex = generateLatexFromJson(newJson);
+        const updatedHtml = generateHtmlFromJson(newJson);
+        set({
+          result: {
+            ...state.result,
+            resume_json: newJson,
+            resume_latex: updatedLatex,
+            resume_html: updatedHtml,
+          },
+          editedLatex: updatedLatex,
+        });
+      },
 
       qualityReport: null,
       setQualityReport: (qualityReport) => set({ qualityReport }),
@@ -177,7 +300,7 @@ export const useStore = create<AppState>()(
       history: [],
       pushHistory: (r) =>
         set((state) => ({
-          history: [r, ...state.history].slice(0, 10),
+          history: [r, ...state.history].slice(0, 50),
         })),
       restoreHistory: (r) =>
         set({
@@ -197,19 +320,30 @@ export const useStore = create<AppState>()(
       deleteJob: (id) => set((state) => ({
         jobs: state.jobs.filter(j => j.id !== id)
       })),
-    }),
-    {
-      name: 'cvbuilder-store',
-      partialize: (state) => ({
-        apiKey: state.apiKey,
-        selectedModel: state.selectedModel,
-        template: state.template,
-        history: state.history,
-        jobDesc: state.jobDesc,
-        candidateInfo: state.candidateInfo,
-        isGeneralAnalysis: state.isGeneralAnalysis,
-        jobs: state.jobs,
+
+      analyzerHistory: [],
+      pushAnalyzerHistory: (r) => set((state) => ({
+        analyzerHistory: [{ ...r, id: crypto.randomUUID(), timestamp: Date.now() }, ...state.analyzerHistory].slice(0, 10),
+      })),
+      restoreAnalyzerHistory: (r) => set({
+        candidateInfo: r.originalText || '',
+        jobDesc: r.targetJob || '',
       }),
-    }
+    }),
+     {
+       name: 'cvbuilder-store',
+       storage: createJSONStorage(() => customStorage),
+       partialize: (state) => ({
+         apiKey: state.apiKey,
+         selectedModel: state.selectedModel,
+         history: state.history,
+         jobDesc: state.jobDesc,
+         candidateInfo: state.candidateInfo,
+         isGeneralAnalysis: state.isGeneralAnalysis,
+         jobs: state.jobs,
+         analyzerHistory: state.analyzerHistory,
+         resumeStyle: state.resumeStyle,
+       }),
+     }
   )
 );
